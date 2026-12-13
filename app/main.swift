@@ -444,13 +444,23 @@ enum Settings {
     static var useOllama: Bool { provider == "ollama" }
     static var ollamaModel: String? { load()["ollama_model"] as? String }
     private static var startingServe = false
+    /// The Ollama binary OpenVA will run: the one bundled in the app (MIT-licensed, Contents/Resources/ollama/bin/ollama,
+    /// see Contents/Resources/ollama/LICENSE) if there is one, so OpenVA works without the user installing Ollama themselves;
+    /// otherwise one already on the Mac.
+    static func ollamaBinaryPath() -> String? {
+        if let res = Bundle.main.resourcePath {
+            let bundled = res + "/ollama/bin/ollama"
+            if FileManager.default.isExecutableFile(atPath: bundled) { return bundled }
+        }
+        return ["/opt/homebrew/bin/ollama", "/usr/local/bin/ollama", "/usr/bin/ollama", NSHomeDirectory() + "/.ollama/bin/ollama"]
+            .first(where: { FileManager.default.isExecutableFile(atPath: $0) })
+    }
     /// Starts `ollama serve` in the background if nothing answers on its port yet (mirrors the Python backend's ensure_ollama()).
     /// Harmless to call when it's already running: `ollama serve` just exits because the port is taken.
     private static func startOllamaServe() {
         guard !startingServe else { return }
         startingServe = true
-        let candidates = ["/opt/homebrew/bin/ollama", "/usr/local/bin/ollama", "/usr/bin/ollama", NSHomeDirectory() + "/.ollama/bin/ollama"]
-        guard let bin = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else { startingServe = false; return }
+        guard let bin = ollamaBinaryPath() else { startingServe = false; return }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: bin)
         p.arguments = ["serve"]

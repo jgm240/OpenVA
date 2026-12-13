@@ -86,7 +86,7 @@ def build(base: str, name: str = "openva-ai", on_line: Optional[Callable[[str], 
         with os.fdopen(fd, "w") as f:
             f.write(text)
     try:
-        p = subprocess.Popen(["ollama", "create", name, "-f", path], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+        p = subprocess.Popen([llm_mod.ollama_binary(), "create", name, "-f", path], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
     except OSError as e:
         return False, f"Couldn't run ollama: {e}"
     lines: list[str] = []

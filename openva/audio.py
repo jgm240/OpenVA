@@ -1,8 +1,13 @@
-"""Voice I/O: speech out (macOS `say`, or the Piper neural voice when configured) and local Whisper speech in."""
+"""Voice I/O: speech out (macOS `say`, or the Piper neural voice when configured) and local Whisper speech in.
+
+On Windows/Linux (no `say`/`afplay`), speech falls back to pyttsx3 (SAPI5 on Windows, espeak on Linux) if it's installed,
+run in a short-lived helper process so it still returns something `stop()` can terminate like the macOS path does.
+This fallback hasn't been run on a real Windows machine; see windows/README.md."""
 from __future__ import annotations
 
 import os
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -10,6 +15,8 @@ import wave
 from typing import List, Optional, Tuple
 
 RATE = 16000
+IS_MAC = sys.platform == "darwin"
+_PYTTSX3_SCRIPT = "import sys, pyttsx3\ne = pyttsx3.init()\ne.say(sys.argv[1])\ne.runAndWait()\n"
 
 
 class Speaker:
@@ -46,6 +53,8 @@ class Speaker:
             return None
 
     def _start(self, text: str, lang: str = "en") -> subprocess.Popen:
+        if not IS_MAC:
+            return self._start_other(text)
         if lang != "en":                                       # the English neural voice can't speak other languages
             from . import lang as lang_mod
             v = lang_mod.voice_for(lang)
@@ -56,6 +65,15 @@ class Speaker:
                 return subprocess.Popen(["afplay", wav])
         cmd = ["say"] + (["-v", self.voice] if self.voice else []) + [text]
         return subprocess.Popen(cmd)
+
+    def _start_other(self, text: str) -> subprocess.Popen:
+        """Windows/Linux speech, via pyttsx3 in a helper process (no `say`/`afplay` there). Silent (text-only, see the
+        console/log) if pyttsx3 isn't installed."""
+        try:
+            return subprocess.Popen([sys.executable, "-c", _PYTTSX3_SCRIPT, text])
+        except (OSError, FileNotFoundError):
+            self.engine_note = "No speech engine found (pip install pyttsx3); replies are text-only."
+            return subprocess.Popen([sys.executable, "-c", "pass"])
 
     def stop(self) -> None:
         self._stopped = True

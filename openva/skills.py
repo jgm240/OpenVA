@@ -149,6 +149,15 @@ def fuzzy_match(text: str):
     return best
 
 
+def _invoke(fn, m, ctx):
+    """Runs a skill, turning "that tool doesn't exist here" (a macOS-only command on a non-mac OS) into a plain
+    message instead of a crash. Windows/Linux builds are a smaller first cut; see windows/README.md."""
+    try:
+        return fn(m, ctx)
+    except FileNotFoundError:
+        return "That needs a macOS-only tool that isn't on this computer, so I can't do it here."
+
+
 def run_skill(name: str, request: str, ctx: Context):
     """Run the skill the AI chose. Only that skill's own pattern is used, to pull the details (names, times, numbers) out of `request`.
     Returns ("ok", reply) / ("nomatch", None) when the wording doesn't fit that skill / ("unknown", None)."""
@@ -164,7 +173,7 @@ def run_skill(name: str, request: str, ctx: Context):
             if m:
                 found = {k: v for k, v in m.groupdict().items() if v}
                 ctx.trace("step", f"The AI chose skill “{name}”" + (f" with {found}" if found else ""))
-                return "ok", fn(m, ctx)
+                return "ok", _invoke(fn, m, ctx)
     return "nomatch", None
 
 
@@ -188,7 +197,7 @@ def dispatch(text: str, ctx: Context) -> Optional[str]:
                 if kind:
                     ctx.trace("step", f"Understood “{original}” as “{t}”")
                 ctx.trace("step", f"Matched skill “{fn.__name__}”" + (f" with {found}" if found else ""))
-                reply = fn(m, ctx)
+                reply = _invoke(fn, m, ctx)
                 if reply is not None:               # a skill may decline (None) and let later ones try
                     return reply
     hit = fuzzy_match(full)

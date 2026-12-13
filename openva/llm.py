@@ -237,14 +237,23 @@ def pull_model(name: str, on_progress=None) -> Tuple[bool, str]:
     return True, ""
 
 
+def ollama_binary() -> str:
+    """Prefers the Ollama build bundled in the app (Contents/Resources/ollama/bin/ollama, MIT-licensed, see
+    Contents/Resources/ollama/LICENSE) so OpenVA works without the user installing Ollama themselves; falls back to
+    one already on PATH."""
+    here = os.path.dirname(os.path.abspath(__file__))                            # .../OpenVA.app/Contents/Resources/openva
+    bundled = os.path.join(here, "..", "ollama", "bin", "ollama")
+    return bundled if os.path.isfile(bundled) else "ollama"
+
+
 def ensure_ollama() -> List[str]:
-    """Names of already-pulled models; starts `ollama serve` if the server is down."""
+    """Names of already-pulled models; starts `ollama serve` if the server is down (the bundled copy if there is one)."""
     try:
         return ollama_models()
     except Exception:
         pass
     try:
-        subprocess.Popen(["ollama", "serve"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        subprocess.Popen([ollama_binary(), "serve"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)
     except OSError:
         raise RuntimeError("Ollama isn't installed.")

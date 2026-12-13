@@ -1,0 +1,5 @@
+# OpenVA's Windows/Linux tray client (windows/tray.py). From the repo root:
+#   pip install -r requirements.txt -r windows/requirements.txt
+pystray>=0.19
+pillow>=10
+pyttsx3>=2.90   # optional: speech output (SAPI5 on Windows, espeak on Linux); text-only without it
