@@ -1,0 +1,22 @@
+# Build output (rebuild with ./build_app.sh)
+OpenVA.app/
+OpenVAWin/build/
+*.app
+
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
+
+# User config/secrets (never committed; these live under ~/.config and ~/Library instead)
+*.pem
+*.key
+anthropic_key
+
+# macOS
+.DS_Store
+
+# Editors
+.vscode/
+.idea/

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>OpenVA</string>
+  <key>CFBundleDisplayName</key><string>OpenVA</string>
+  <key>CFBundleIdentifier</key><string>dev.openva.app</string>
+  <key>CFBundleExecutable</key><string>OpenVA</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSUIElement</key><true/>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>OpenVA listens for "Hey OpenVA" and your requests.</string>
+  <key>NSAppleEventsUsageDescription</key><string>OpenVA controls Reminders, Notes and Music on your behalf.</string>
+  <key>NSServices</key>
+  <array>
+    <dict>
+      <key>NSMenuItem</key><dict><key>default</key><string>Ask OpenVA</string></dict>
+      <key>NSMessage</key><string>askOpenVA</string>
+      <key>NSPortName</key><string>OpenVA</string>
+      <key>NSSendTypes</key><array><string>NSStringPboardType</string><string>public.utf8-plain-text</string></array>
+    </dict>
+    <dict>
+      <key>NSMenuItem</key><dict><key>default</key><string>Ask OpenVA about this File</string></dict>
+      <key>NSMessage</key><string>askOpenVAFile</string>
+      <key>NSPortName</key><string>OpenVA</string>
+      <key>NSSendFileTypes</key><array><string>public.item</string></array>
+    </dict>
+  </array>
+</dict></plist>
