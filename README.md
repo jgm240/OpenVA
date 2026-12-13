@@ -92,7 +92,7 @@ Unrecognized questions go to an LLM if one is configured. Free options:
 
 ## Instinct Companion (Garmin watch) commands
 
-Needs the Instinct Companion app from `~/OpenGITS`. Actions use its `instinct://` URLs; questions
+Needs the Instinct Companion app. Actions use its `instinct://` URLs; questions
 read its `status.json`.
 
 | Say | Does |
