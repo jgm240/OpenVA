@@ -313,9 +313,11 @@ partial download if you've tried that model before, and shows Ollama's own error
 ## Bundled Ollama
 
 `./build_app.sh` downloads an Ollama release (`ollama-darwin.tgz` from [github.com/ollama/ollama](https://github.com/ollama/ollama),
-MIT-licensed) and bundles it into `OpenVA.app/Contents/Resources/ollama/` along with its own `LICENSE` file, so OpenVA works
-without you installing Ollama yourself. `openva/llm.py` and the Swift app prefer that bundled copy and fall back to a system
-install (Homebrew, etc.) if there isn't one. Skip it with `./build_app.sh --no-ollama`; it adds roughly 200&nbsp;MB to the app
+MIT-licensed) and bundles it — the `ollama` binary plus its `.dylib`/`.so` runners, left flat together the way the release
+itself lays them out, since the binary needs them alongside it — into `OpenVA.app/Contents/Resources/ollama/`, with Ollama's
+own `LICENSE` file, so OpenVA works without you installing Ollama yourself. `openva/llm.py` and the Swift app prefer that
+bundled copy and fall back to a system install (Homebrew, etc.) if there isn't one. Skip it with `./build_app.sh --no-ollama`;
+it adds about 600&nbsp;MB to the app (the universal arm64+x86_64 build, with CPU runners for several processor generations)
 and needs a one-time download the first time you build (cached at `~/.cache/openva/` after that).
 
 ## Windows / Linux (early, unofficial)

@@ -238,11 +238,12 @@ def pull_model(name: str, on_progress=None) -> Tuple[bool, str]:
 
 
 def ollama_binary() -> str:
-    """Prefers the Ollama build bundled in the app (Contents/Resources/ollama/bin/ollama, MIT-licensed, see
+    """Prefers the Ollama build bundled in the app (Contents/Resources/ollama/ollama, MIT-licensed, see
     Contents/Resources/ollama/LICENSE) so OpenVA works without the user installing Ollama themselves; falls back to
-    one already on PATH."""
+    one already on PATH. It must stay next to its .dylib/.so files (the same folder they were extracted into), so
+    this never copies just the binary elsewhere."""
     here = os.path.dirname(os.path.abspath(__file__))                            # .../OpenVA.app/Contents/Resources/openva
-    bundled = os.path.join(here, "..", "ollama", "bin", "ollama")
+    bundled = os.path.join(here, "..", "ollama", "ollama")
     return bundled if os.path.isfile(bundled) else "ollama"
 
 

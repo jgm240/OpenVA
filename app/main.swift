@@ -449,7 +449,7 @@ enum Settings {
     /// otherwise one already on the Mac.
     static func ollamaBinaryPath() -> String? {
         if let res = Bundle.main.resourcePath {
-            let bundled = res + "/ollama/bin/ollama"
+            let bundled = res + "/ollama/ollama"           // must stay next to its .dylib/.so files, not moved elsewhere
             if FileManager.default.isExecutableFile(atPath: bundled) { return bundled }
         }
         return ["/opt/homebrew/bin/ollama", "/usr/local/bin/ollama", "/usr/bin/ollama", NSHomeDirectory() + "/.ollama/bin/ollama"]

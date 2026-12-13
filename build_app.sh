@@ -24,15 +24,10 @@ if [[ "$*" != *"--no-ollama"* ]]; then
     curl -fL -o "$CACHE" "https://github.com/ollama/ollama/releases/download/$OLLAMA_VERSION/ollama-darwin.tgz"
   fi
   mkdir -p "$APP/Contents/Resources/ollama"
-  tar -xzf "$CACHE" -C "$APP/Contents/Resources/ollama"
+  tar -xzf "$CACHE" -C "$APP/Contents/Resources/ollama"   # flat: ollama sits next to its own .dylib/.so files — don't move it alone
   curl -fsL -o "$APP/Contents/Resources/ollama/LICENSE" "https://raw.githubusercontent.com/ollama/ollama/$OLLAMA_VERSION/LICENSE" || true
-  # make sure the binary ends up at the path openva/llm.py and Settings.ollamaBinaryPath() look for, whatever the
-  # archive's own internal layout is
-  BIN="$APP/Contents/Resources/ollama/bin/ollama"
-  if [ ! -x "$BIN" ]; then
-    FOUND="$(find "$APP/Contents/Resources/ollama" -type f -name ollama -perm -u+x | head -1)"
-    if [ -n "$FOUND" ]; then mkdir -p "$(dirname "$BIN")"; [ "$FOUND" = "$BIN" ] || ln -f "$FOUND" "$BIN"; fi
-  fi
+  chmod +x "$APP/Contents/Resources/ollama/ollama" 2>/dev/null || true
+  BIN="$APP/Contents/Resources/ollama/ollama"
   if [ -x "$BIN" ]; then echo "Bundled Ollama $OLLAMA_VERSION ($(du -sh "$APP/Contents/Resources/ollama" | cut -f1))."
   else echo "Warning: couldn't find the ollama binary inside the download; OpenVA will fall back to a system install."; fi
 fi
