@@ -309,3 +309,17 @@ Settings → Model → **Pull Model…** opens a small dialog: type any Ollama m
 `qwen2.5:7b`) and it runs the equivalent of `ollama pull <name>`, with a live progress bar and percentage in Settings. It resumes a
 partial download if you've tried that model before, and shows Ollama's own error (e.g. an unknown name) if the pull fails. Starts
 `ollama serve` itself first if it isn't running. The model list refreshes automatically once it's done.
+
+## Bundled Ollama
+
+`./build_app.sh` downloads an Ollama release (`ollama-darwin.tgz` from [github.com/ollama/ollama](https://github.com/ollama/ollama),
+MIT-licensed) and bundles it into `OpenVA.app/Contents/Resources/ollama/` along with its own `LICENSE` file, so OpenVA works
+without you installing Ollama yourself. `openva/llm.py` and the Swift app prefer that bundled copy and fall back to a system
+install (Homebrew, etc.) if there isn't one. Skip it with `./build_app.sh --no-ollama`; it adds roughly 200&nbsp;MB to the app
+and needs a one-time download the first time you build (cached at `~/.cache/openva/` after that).
+
+## Windows / Linux (early, unofficial)
+
+`windows/` has a first cut of OpenVA outside macOS: a system-tray app (`python -m windows.tray`) around the same Python
+backend, for typed chat and any skill that doesn't need a macOS-only tool. It hasn't been run on a real Windows machine yet —
+see `windows/README.md` for what works, what doesn't, and the natural next steps.
