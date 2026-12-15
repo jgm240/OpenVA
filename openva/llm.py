@@ -17,6 +17,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import time
 import urllib.request
 from typing import List, Optional, Tuple
@@ -210,6 +211,37 @@ def ollama_models() -> List[str]:
     return [m["name"] for m in _get(OLLAMA + "/api/tags").get("models", [])]
 
 
+def _total_ram_bytes() -> Optional[int]:
+    try:
+        if sys.platform == "darwin":
+            return int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, timeout=1).stdout.strip())
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")      # Linux
+    except Exception:
+        return None
+
+
+def memory_caution(model: str) -> Optional[str]:
+    """A plain warning if `model`'s own size alone is already a large share of this Mac's total RAM — running it can
+    make the whole computer swap heavily and feel frozen while it loads, not just OpenVA. None if it looks safe, or
+    if the size/RAM can't be read. Checks the model's size on disk, not what it needs loaded (inference needs more,
+    for its context window), so this is a floor, not a precise estimate."""
+    try:
+        tags = _get(OLLAMA + "/api/tags").get("models", [])
+        size = next((m.get("size") for m in tags if m.get("name") == model), None)
+        ram = _total_ram_bytes()
+        if not size or not ram:
+            return None
+        if size >= ram * 0.85:
+            return (f"⚠️ {model} is {size / 1e9:.0f} GB, close to or more than this Mac's {ram / 1e9:.0f} GB of memory. "
+                     "Loading it can make the whole computer freeze or swap heavily, not just OpenVA.")
+        if size >= ram * 0.55:
+            return (f"⚠️ {model} is {size / 1e9:.0f} GB on a Mac with {ram / 1e9:.0f} GB of memory — on the large side; "
+                     "it may load slowly or make things feel sluggish while it runs.")
+        return None
+    except Exception:
+        return None
+
+
 def pull_model(name: str, on_progress=None) -> Tuple[bool, str]:
     """Downloads an Ollama model (what `ollama pull <name>` does), streaming progress to `on_progress({status, completed, total})`.
     Starts the server itself if it isn't running. Returns (ok, error)."""
@@ -284,6 +316,7 @@ class LLM:
             return self._b
         self._done = True
         self._stamp, self._b, self.error = stamp, None, ""
+        self._mem_warned_for = None                           # which model we've already shown the RAM caution for
         cfg = config.load()
         llm = cfg.get("llm", {})
         provider = cfg.get("provider") or ("ollama" if cfg.get("use_ollama") else "")     # "" = automatic (older behaviour)
@@ -323,6 +356,15 @@ class LLM:
     @property
     def available(self) -> bool:
         return self._resolve() is not None or bool(self.error)
+
+    def current_model_caution(self) -> Optional[str]:
+        """A RAM-size warning for whichever model is active right now (if it's Ollama), shown once per model per
+        process — see memory_caution()."""
+        b = self._resolve()
+        if not b or b[0] != "ollama" or b[2] == self._mem_warned_for:
+            return None
+        self._mem_warned_for = b[2]
+        return memory_caution(b[2])
 
     def once(self, system: str, user: str, max_tokens: int = 150, temperature: Optional[float] = None) -> Optional[str]:
         """A single stateless completion (no chat history)."""
@@ -372,6 +414,11 @@ class LLM:
         if not b:
             return self.error or None
         kind, base, model, key = b
+        if kind == "ollama" and trace and model != self._mem_warned_for:
+            self._mem_warned_for = model                       # once per model per process, not every message
+            caution = memory_caution(model)
+            if caution:
+                trace("step", caution)
         user_content: object = text
         if images and kind != "ollama":
             if kind == "anthropic":

@@ -55,6 +55,9 @@ class Assistant:
         self.ctx.trace = trace
         self.ctx.tools = []
         self.ctx.on_delta, self.ctx.stop = on_delta, stop
+        caution = self.llm.current_model_caution()
+        if caution:
+            trace("step", caution)
         trace("step", f"Heard: “{text}”")
         allowed = lang_mod.enabled()
         code = lang if lang in allowed else (lang_mod.detect_text(text, allowed) if len(allowed) > 1 else "en")

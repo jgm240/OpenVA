@@ -322,6 +322,7 @@ and needs a one-time download the first time you build (cached at `~/.cache/open
 
 ## Windows / Linux (early, unofficial)
 
-`windows/` has a first cut of OpenVA outside macOS: a system-tray app (`python -m windows.tray`) around the same Python
-backend, for typed chat and any skill that doesn't need a macOS-only tool. It hasn't been run on a real Windows machine yet —
-see `windows/README.md` for what works, what doesn't, and the natural next steps.
+`windows/` has a first cut of OpenVA outside macOS: `python -m windows.app` opens a normal window (like the Mac app, not just
+a tray tool) around the same Python backend, with typed chat, one-shot mic input, and a Settings dialog; closing it tucks it
+back to a tray icon. `windows/pyinstaller.spec` packages it into a standalone `OpenVA.exe` (built on Windows). It hasn't been
+run on a real Windows machine yet — see `windows/README.md` for what works, what doesn't, and the natural next steps.
