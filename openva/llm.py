@@ -274,7 +274,10 @@ def ollama_binary() -> str:
     Contents/Resources/ollama/LICENSE) so OpenVA works without the user installing Ollama themselves; falls back to
     one already on PATH. It must stay next to its .dylib/.so files (the same folder they were extracted into), so
     this never copies just the binary elsewhere."""
-    here = os.path.dirname(os.path.abspath(__file__))                            # .../OpenVA.app/Contents/Resources/openva
+    if getattr(sys, "frozen", False):
+        here = os.path.dirname(os.path.abspath(sys.executable))   # .../OpenVA.app/Contents/Resources/backend
+    else:
+        here = os.path.dirname(os.path.abspath(__file__))         # .../OpenVA.app/Contents/Resources/openva (dev/venv layout)
     bundled = os.path.join(here, "..", "ollama", "ollama")
     return bundled if os.path.isfile(bundled) else "ollama"
 

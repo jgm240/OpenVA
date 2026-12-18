@@ -1,0 +1,37 @@
+name: OpenVAMobile
+options:
+  bundleIdPrefix: dev.openva
+targets:
+  OpenVAMobile:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: Sources
+    info:
+      path: Sources/Info.plist
+      properties:
+        CFBundleDisplayName: OpenVA
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        NSLocalNetworkUsageDescription: "OpenVA Mobile connects to your Mac over your local Wi-Fi so it can use it as the assistant's brain."
+        NSBonjourServices:
+          - _openva._tcp
+        CFBundleURLTypes:
+          - CFBundleURLName: dev.openva.mobile
+            CFBundleURLSchemes: [openva-mobile]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.openva.mobile
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGN_IDENTITY: ""

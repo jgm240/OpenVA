@@ -2,6 +2,18 @@
 OpenVA.app/
 OpenVAWin/build/
 *.app
+/build/
+/dist/
+*.spec.lock
+
+# iOS app build output (rebuild: cd ios/OpenVAMobile && xcodegen generate && xcodebuild ...)
+ios/OpenVAMobile/build/
+ios/OpenVAMobile/ipa_root/
+ios/OpenVAMobile/*.ipa
+ios/OpenVAMobile/OpenVAMobile.xcodeproj/
+ios/OpenVAMobile/Sources/Info.plist
+*.xcuserstate
+xcuserdata/
 
 # Python
 __pycache__/

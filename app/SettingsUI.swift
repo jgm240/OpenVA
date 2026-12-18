@@ -41,6 +41,13 @@ struct SettingsView: View {
     @State private var needsRestart = false
     @State private var wakeError = ""
     @State private var confirmClear = false
+    @State private var checkingUpdate = false
+    @State private var updateChecked = false
+    @State private var updateAvailable: Updater.Release?
+    @State private var updating = false
+    @State private var updateStatus = ""
+    @State private var updateError = ""
+    @State private var showPairing = false
 
     var body: some View {
         Form {
@@ -50,6 +57,23 @@ struct SettingsView: View {
                         Label("Restart the assistant to apply your changes.", systemImage: "arrow.clockwise.circle")
                         Spacer()
                         Button("Restart") { chat.actions.restart(); needsRestart = false }.buttonStyle(.borderedProminent)
+                    }
+                }
+            }
+
+            Section("Appearance") {
+                Picker("Theme", selection: $chat.appearance) {
+                    ForEach(Appearance.allCases) { Text($0.label).tag($0) }
+                }.pickerStyle(.segmented)
+                HStack(spacing: 10) {
+                    Text("Accent color")
+                    Spacer()
+                    ForEach(AccentChoice.allCases) { a in
+                        Button { chat.accent = a } label: {
+                            Circle().fill(a.color).frame(width: 22, height: 22)
+                                .overlay(Circle().stroke(Color.primary, lineWidth: chat.accent == a ? 2 : 0))
+                                .padding(2)
+                        }.buttonStyle(.plain)
                     }
                 }
             }
@@ -159,7 +183,7 @@ struct SettingsView: View {
                 LabeledContent("Type to OpenVA") {
                     Text(hotkey).font(.system(.body, design: .rounded).weight(.medium))
                         .padding(.horizontal, 10).padding(.vertical, 3)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.1)))
+                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.08)))
                 }
                 Button("Change…") { chat.actions.changeHotKey(); hotkey = Settings.hotKey.label }
             }
@@ -291,6 +315,39 @@ struct SettingsView: View {
                     Button("Restart Assistant") { chat.actions.restart() }
                 }
             }
+
+            Section("Mobile") {
+                HStack {
+                    Text(chat.mobileServer.connectionCount > 0
+                         ? "\(chat.mobileServer.connectionCount) iPhone\(chat.mobileServer.connectionCount == 1 ? "" : "s") connected"
+                         : "No iPhone connected")
+                    Spacer()
+                    Button("Pair iPhone…") { showPairing = true }
+                }
+                Text("Scan the code with your iPhone's Camera app to use this Mac from the OpenVA Mobile app, over your local Wi-Fi.")
+                    .font(.caption).foregroundColor(.secondary)
+            }
+
+            Section("Software Update") {
+                HStack {
+                    Text("Version \(Updater.currentVersion)")
+                    Spacer()
+                    if checkingUpdate {
+                        ProgressView().controlSize(.small)
+                    } else if let r = updateAvailable {
+                        Button(updating ? updateStatus : "Update to \(r.tag)") { startUpdate(r) }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(updating)
+                    } else {
+                        Button("Check for Updates") { checkUpdate() }
+                    }
+                }
+                if !updateError.isEmpty {
+                    Text(updateError).font(.caption).foregroundColor(.red)
+                } else if updateChecked && updateAvailable == nil && !checkingUpdate {
+                    Text("You're up to date.").font(.caption).foregroundColor(.secondary)
+                }
+            }
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
@@ -298,6 +355,7 @@ struct SettingsView: View {
         .onChange(of: followUp) { _, v in guard loaded else { return }; Settings.set("follow_up", v ? nil : false) }
         .onChange(of: bargeIn) { _, v in guard loaded else { return }; Settings.set("barge_in", v ? nil : false) }
         .onChange(of: engine) { _, v in guard loaded else { return }; saveTTS(); needsRestart = true }
+        .sheet(isPresented: $showPairing) { PairingView(server: chat.mobileServer) }
         .sheet(isPresented: $showPullModel) {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Pull Model").font(.headline)
@@ -430,11 +488,11 @@ struct SettingsView: View {
     /// Clicking Download is the consent: fetches Whisper "base" (multilingual, ≈145 MB) from Hugging Face into its usual cache.
     func downloadSpeechModel() {
         downloadingModel = true; downloadError = ""
-        let py = (Bundle.main.resourcePath ?? ".") + "/venv/bin/python"
+        let backend = (Bundle.main.resourcePath ?? ".") + "/backend/openva-backend"
         DispatchQueue.global().async {
             let p = Process()
-            p.executableURL = URL(fileURLWithPath: py)
-            p.arguments = ["-c", "from faster_whisper import WhisperModel; WhisperModel('base', compute_type='int8'); print('ok')"]
+            p.executableURL = URL(fileURLWithPath: backend)
+            p.arguments = ["--download-speech-model"]
             let err = Pipe(); p.standardError = err; p.standardOutput = Pipe()
             try? p.run(); p.waitUntilExit()
             let ok = p.terminationStatus == 0 && SettingsView.multilingualModelInstalled()
@@ -466,6 +524,21 @@ struct SettingsView: View {
         guard loaded else { return }
         let id = clientID.trimmingCharacters(in: .whitespaces), sec = clientSecret.trimmingCharacters(in: .whitespaces)
         Settings.set("spotify", id.isEmpty && sec.isEmpty ? nil : ["client_id": id, "client_secret": sec])
+    }
+
+    func checkUpdate() {
+        checkingUpdate = true; updateError = ""
+        Updater.checkLatest { release in
+            checkingUpdate = false; updateChecked = true; updateAvailable = release
+        }
+    }
+
+    func startUpdate(_ release: Updater.Release) {
+        updating = true; updateStatus = "Starting…"; updateError = ""
+        Updater.downloadAndInstall(release, onProgress: { updateStatus = $0 }) { ok, message in
+            updating = false
+            if !ok { updateError = message }   // on success the app quits and relaunches itself; nothing to show here
+        }
     }
 
     static func englishVoices() -> [String] {
@@ -536,7 +609,7 @@ struct PromptViewer: View {
                 Text(full).font(.system(size: 12.5, design: .monospaced)).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(12)
             }
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.3)))
+            .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.06)))
             Text("This is what the chat model is told before every message. Remembered facts are added automatically. The agent, command and screen features add their own task instructions.")
                 .font(.caption).foregroundColor(.secondary)
             HStack {
@@ -546,7 +619,6 @@ struct PromptViewer: View {
             }
         }
         .padding(20).frame(width: 560, height: 420)
-        .preferredColorScheme(.dark)
     }
 }
 
@@ -560,7 +632,7 @@ struct PromptEditor: View {
                 .font(.system(size: 12.5, design: .monospaced))
                 .scrollContentBackground(.hidden)
                 .padding(8)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.3)))
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.06)))
             Text("Keep it short: replies are read aloud. Changes apply from your next message. “Reset to Default” restores the built-in prompt.")
                 .font(.caption).foregroundColor(.secondary)
             HStack {
@@ -571,6 +643,34 @@ struct PromptEditor: View {
             }
         }
         .padding(20).frame(width: 600, height: 460)
-        .preferredColorScheme(.dark)
+    }
+}
+
+/// "Pair iPhone": a QR code of this Mac's pairing link, scannable by the iPhone's own Camera app — no in-app
+/// scanner needed, since the OpenVA Mobile app registers the `openva-mobile://` scheme the code links to.
+struct PairingView: View {
+    @ObservedObject var server: MobileServer
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        VStack(spacing: 14) {
+            Text("Pair iPhone").font(.title3.weight(.semibold))
+            if let link = server.pairingLink, let qr = MobileServer.qrImage(for: link) {
+                Image(nsImage: qr).interpolation(.none).resizable().frame(width: 220, height: 220)
+                    .padding(12).background(RoundedRectangle(cornerRadius: 12).fill(Color.white))
+                Text("Open the Camera app on your iPhone and point it at this code — it'll offer to open OpenVA Mobile.")
+                    .font(.caption).foregroundColor(.secondary).multilineTextAlignment(.center).frame(maxWidth: 280)
+                Text(link).font(.system(size: 10, design: .monospaced)).foregroundColor(.secondary.opacity(0.7))
+                    .textSelection(.enabled).multilineTextAlignment(.center).frame(maxWidth: 280)
+            } else {
+                Text("Couldn't find this Mac's Wi-Fi address. Make sure you're connected to a network, then try again.")
+                    .font(.caption).foregroundColor(.red).frame(maxWidth: 280)
+            }
+            HStack {
+                Button("New Code") { server.regenerateToken() }
+                Spacer()
+                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+            }.frame(width: 280)
+        }
+        .padding(24)
     }
 }

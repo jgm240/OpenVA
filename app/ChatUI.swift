@@ -48,8 +48,90 @@ struct ChatMessage: Identifiable, Codable, Equatable {
     var context: String? = nil          // text the user selected elsewhere and asked about ("Ask OpenVA")
 }
 
+/// One chat thread in the sidebar's list.
+struct Conversation: Identifiable, Codable, Equatable {
+    var id = UUID()
+    var title: String = ""              // empty until the first user message names it
+    var messages: [ChatMessage] = []
+    var date = Date()                   // last activity, for sorting newest-first
+    var displayTitle: String { title.isEmpty ? "New Chat" : title }
+}
+
+/// Light, Dark, or follow the system (default). Stored as "appearance" in config.json.
+enum Appearance: String, CaseIterable, Identifiable, Hashable {
+    case system, light, dark
+    var id: String { rawValue }
+    var label: String { rawValue.capitalized }
+    /// `nil` means "follow the system" to both SwiftUI's `.preferredColorScheme` and `NSWindow.appearance`.
+    var colorScheme: ColorScheme? { self == .light ? .light : self == .dark ? .dark : nil }
+    var nsAppearance: NSAppearance? { self == .light ? NSAppearance(named: .aqua) : self == .dark ? NSAppearance(named: .darkAqua) : nil }
+    static var current: Appearance { Appearance(rawValue: (Settings.load()["appearance"] as? String) ?? "system") ?? .system }
+}
+
+/// A handful of accent colors the user can pick in Settings (Settings → Appearance). Stored as "accent" in config.json.
+enum AccentChoice: String, CaseIterable, Identifiable, Hashable {
+    case graphite, purple, blue, green, orange, pink
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .graphite: return "Graphite"
+        case .purple: return "Purple"
+        case .blue: return "Blue"
+        case .green: return "Green"
+        case .orange: return "Orange"
+        case .pink: return "Pink"
+        }
+    }
+    var color: Color {
+        switch self {
+        case .graphite: return Color(red: 0.32, green: 0.33, blue: 0.36)
+        case .purple: return Color(red: 0.50, green: 0.38, blue: 1.0)
+        case .blue: return Color(red: 0.18, green: 0.47, blue: 0.95)
+        case .green: return Color(red: 0.16, green: 0.63, blue: 0.40)
+        case .orange: return Color(red: 0.90, green: 0.52, blue: 0.13)
+        case .pink: return Color(red: 0.93, green: 0.35, blue: 0.64)
+        }
+    }
+    static var current: AccentChoice { AccentChoice(rawValue: (Settings.load()["accent"] as? String) ?? "graphite") ?? .graphite }
+}
+
 final class ChatModel: ObservableObject {
-    @Published var messages: [ChatMessage] = []
+    @Published var conversations: [Conversation] = []
+    @Published var currentID = UUID()
+    @Published var sidebarOpen: Bool = (Settings.load()["sidebar_open"] as? Bool) ?? true {
+        didSet { if persist { Settings.set("sidebar_open", sidebarOpen ? nil : false) } }
+    }
+    /// The current conversation's messages. Reading/writing this reads/writes `conversations[currentIndex]`,
+    /// so `add()`, `send()` etc. below work unchanged — they just operate on "the current conversation".
+    var messages: [ChatMessage] {
+        get { conversations.indices.contains(currentIndex) ? conversations[currentIndex].messages : [] }
+        set {
+            guard conversations.indices.contains(currentIndex) else { return }
+            conversations[currentIndex].messages = newValue
+            if conversations[currentIndex].title.isEmpty, let first = newValue.first(where: { $0.role == "user" }) {
+                conversations[currentIndex].title = String(first.text.prefix(48))
+            }
+        }
+    }
+    var currentIndex: Int { conversations.firstIndex(where: { $0.id == currentID }) ?? 0 }
+    func newConversation() {
+        resetHistory(); liveTrace = []; liveTools = []; streaming = ""
+        let c = Conversation()
+        conversations.insert(c, at: 0)
+        currentID = c.id
+        save()
+    }
+    func selectConversation(_ id: UUID) {
+        guard id != currentID, conversations.contains(where: { $0.id == id }) else { return }
+        resetHistory(); liveTrace = []; liveTools = []; streaming = ""
+        currentID = id
+    }
+    func deleteConversation(_ id: UUID) {
+        conversations.removeAll { $0.id == id }
+        if conversations.isEmpty { conversations = [Conversation()] }
+        if currentID == id { currentID = conversations[0].id }
+        save()
+    }
     @Published var pending = 0                      // typed requests waiting for a reply
     @Published var state: VAState = .loading { didSet { syncOrb() } }
     @Published var wake = "OpenVA"
@@ -70,20 +152,43 @@ final class ChatModel: ObservableObject {
     @Published var verbose: Bool = (Settings.load()["verbose"] as? Bool) ?? false {
         didSet { if persist { Settings.set("verbose", verbose ? true : nil) } }
     }
+    @Published var appearance: Appearance = .current {
+        didSet { if persist { Settings.set("appearance", appearance == .system ? nil : appearance.rawValue) }; onAppearanceChanged?(appearance) }
+    }
+    @Published var accent: AccentChoice = .current {
+        didSet { if persist { Settings.set("accent", accent == .graphite ? nil : accent.rawValue) } }
+    }
+    var onAppearanceChanged: ((Appearance) -> Void)?
+    let mobileServer = MobileServer()               // lets the OpenVA Mobile iOS app pair with and use this Mac
     let orb = OverlayModel()                        // drives the arc spinners
     let actions = SettingsActions()
     var onSend: ((String) -> Void)?
     var onListen: (() -> Void)?
 
-    private let file: URL = {
+    private struct ConversationStore: Codable { var conversations: [Conversation]; var currentID: UUID }
+
+    private static let supportDir: URL = {
         let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("OpenVA")
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
-        return d.appendingPathComponent("history.json")
+        return d
     }()
+    private let file = ChatModel.supportDir.appendingPathComponent("conversations.json")
+    private let legacyFile = ChatModel.supportDir.appendingPathComponent("history.json")   // single-conversation format, pre-sidebar
 
     init() {
-        if let d = try? Data(contentsOf: file), let m = try? JSONDecoder().decode([ChatMessage].self, from: d) { messages = m }
+        if let d = try? Data(contentsOf: file), let s = try? JSONDecoder().decode(ConversationStore.self, from: d), !s.conversations.isEmpty {
+            conversations = s.conversations
+            currentID = s.conversations.contains { $0.id == s.currentID } ? s.currentID : s.conversations[0].id
+        } else if let d = try? Data(contentsOf: legacyFile), let m = try? JSONDecoder().decode([ChatMessage].self, from: d), !m.isEmpty {
+            let c = Conversation(title: m.first(where: { $0.role == "user" }).map { String($0.text.prefix(48)) } ?? "", messages: m)
+            conversations = [c]
+            currentID = c.id
+        } else {
+            let c = Conversation()
+            conversations = [c]
+            currentID = c.id
+        }
     }
 
     var busy: Bool { pending > 0 || state == .thinking }
@@ -155,17 +260,20 @@ final class ChatModel: ObservableObject {
         pending += 1; syncOrb(); onAskContext?(question, context)
     }
 
-    func clear() { messages = []; save() }
+    func clear() {
+        messages = []
+        if conversations.indices.contains(currentIndex) { conversations[currentIndex].title = "" }
+        save()
+    }
     private func save() {
         guard persist else { return }
-        if let d = try? JSONEncoder().encode(messages) { try? d.write(to: file) }
+        if conversations.indices.contains(currentIndex) { conversations[currentIndex].date = Date() }
+        let store = ConversationStore(conversations: conversations, currentID: currentID)
+        if let d = try? JSONEncoder().encode(store) { try? d.write(to: file) }
     }
 }
 
 // MARK: - Views
-
-private let userGradient = LinearGradient(colors: [Color(red: 0.50, green: 0.38, blue: 1.0), Color(red: 0.95, green: 0.40, blue: 0.80)],
-                                          startPoint: .topLeading, endPoint: .bottomTrailing)
 
 /// Claude Code-style tool calls:   ● Check ~/Downloads
 ///                                   ⎿ exists · 14 items
@@ -181,7 +289,7 @@ struct ToolCallsView: View {
                         case "error": Circle().fill(Color.red).frame(width: 8, height: 8)
                         default: Circle().fill(Color.green).frame(width: 8, height: 8)
                         }
-                        Text(t.title).font(.system(size: 12.5, weight: .semibold, design: .monospaced)).foregroundColor(.white.opacity(0.88))
+                        Text(t.title).font(.system(size: 12.5, weight: .semibold, design: .monospaced)).foregroundColor(.primary.opacity(0.88))
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if !t.detail.isEmpty {
@@ -189,8 +297,8 @@ struct ToolCallsView: View {
                         VStack(alignment: .leading, spacing: 1) {
                             ForEach(Array(lines.enumerated()), id: \.offset) { i, l in
                                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                    Text(i == 0 ? "⎿" : " ").foregroundColor(.white.opacity(0.3))
-                                    Text(l).foregroundColor(.white.opacity(t.status == "error" ? 0.7 : 0.5))
+                                    Text(i == 0 ? "⎿" : " ").foregroundColor(.secondary.opacity(0.6))
+                                    Text(l).foregroundColor(t.status == "error" ? .secondary : .secondary.opacity(0.8))
                                 }
                             }
                         }
@@ -202,7 +310,7 @@ struct ToolCallsView: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.28)))
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.05)))
         .transition(.opacity)
     }
 }
@@ -223,26 +331,26 @@ struct ThoughtsView: View {
                 HStack(spacing: 5) {
                     Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).rotationEffect(.degrees(open || live ? 90 : 0))
                     Text(title).font(.system(size: 12, weight: .medium))
-                    if !live { Text("·  \(steps.count)").font(.system(size: 12)).foregroundColor(.white.opacity(0.35)) }
-                }.foregroundColor(.white.opacity(0.55))
+                    if !live { Text("·  \(steps.count)").font(.system(size: 12)).foregroundColor(.secondary.opacity(0.7)) }
+                }.foregroundColor(.secondary)
             }.buttonStyle(.plain)
             if open || live {
                 VStack(alignment: .leading, spacing: 5) {
                     ForEach(steps) { st in
                         if st.kind == "thought" {
-                            Text(st.text).font(.system(size: 12.5)).italic().foregroundColor(.white.opacity(0.62))
+                            Text(st.text).font(.system(size: 12.5)).italic().foregroundColor(.secondary)
                                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                         } else {
                             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                Text("›").foregroundColor(.white.opacity(0.3))
-                                Text(st.text).font(.system(size: 11.5, design: .monospaced)).foregroundColor(.white.opacity(0.5))
+                                Text("›").foregroundColor(.secondary.opacity(0.6))
+                                Text(st.text).font(.system(size: 11.5, design: .monospaced)).foregroundColor(.secondary)
                                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                             }
                         }
                     }
                 }
                 .padding(.leading, 10)
-                .overlay(Rectangle().fill(Color.white.opacity(0.14)).frame(width: 2), alignment: .leading)
+                .overlay(Rectangle().fill(Color.primary.opacity(0.12)).frame(width: 2), alignment: .leading)
                 .transition(.opacity)
             }
         }
@@ -252,6 +360,7 @@ struct ThoughtsView: View {
 struct Bubble: View {
     let m: ChatMessage
     var showThoughts = false
+    var accent: Color = AccentChoice.graphite.color
     var isUser: Bool { m.role == "user" }
     /// Splits text on ``` fences into prose and code segments.
     static func segments(_ text: String) -> [(code: Bool, text: String)] {
@@ -266,14 +375,14 @@ struct Bubble: View {
         VStack(alignment: .leading, spacing: 6) {
             if isUser, let c = m.context, !c.isEmpty {
                 HStack(spacing: 8) {
-                    Rectangle().fill(Color.white.opacity(0.35)).frame(width: 3)
+                    Rectangle().fill(Color.primary.opacity(0.25)).frame(width: 3)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Selected text").font(.system(size: 10, weight: .semibold)).foregroundColor(.white.opacity(0.45))
-                        Text(c).font(.system(size: 12)).italic().foregroundColor(.white.opacity(0.65)).lineLimit(4)
+                        Text("Selected text").font(.system(size: 10, weight: .semibold)).foregroundColor(.secondary)
+                        Text(c).font(.system(size: 12)).italic().foregroundColor(.secondary).lineLimit(4)
                     }
                 }
                 .padding(8).frame(maxWidth: 300, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.06)))
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.05)))
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
             if !isUser, let tl = m.tools, !tl.isEmpty { ToolCallsView(tools: tl) }
@@ -286,23 +395,23 @@ struct Bubble: View {
                         ChartCard(spec: spec)
                     } else if seg.code {
                         ScrollView(.horizontal, showsIndicators: false) {
-                            Text(seg.text).font(.system(size: 12, design: .monospaced)).foregroundColor(.white.opacity(0.9))
+                            Text(seg.text).font(.system(size: 12, design: .monospaced)).foregroundColor(isUser ? .white.opacity(0.9) : .primary.opacity(0.9))
                                 .textSelection(.enabled).fixedSize(horizontal: true, vertical: true)
                         }
                         .padding(8)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.35)))
+                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(isUser ? 0.15 : 0.06)))
                     } else {
-                        Text(seg.text).font(.system(size: 14.5)).foregroundColor(.white).textSelection(.enabled)
+                        Text(seg.text).font(.system(size: 14.5)).foregroundColor(isUser ? .white : .primary).textSelection(.enabled)
                     }
                 }
             }
                 .padding(.horizontal, 14).padding(.vertical, 9)
                 .background(
                     Group {
-                        if isUser { RoundedRectangle(cornerRadius: 18, style: .continuous).fill(userGradient) }
+                        if isUser { RoundedRectangle(cornerRadius: 18, style: .continuous).fill(accent) }
                         else {
-                            RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.09))
-                                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.10)))
+                            RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.primary.opacity(0.055))
+                                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.primary.opacity(0.08)))
                         }
                     })
             if !isUser { Spacer(minLength: 50) }
@@ -321,75 +430,97 @@ struct ChatView: View {
                        "Remind me to stretch in an hour", "Take a note: buy milk", "Tell me a joke"]
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            if chat.messages.isEmpty && !chat.busy { emptyState } else { transcript }
-            inputBar
+        HStack(spacing: 0) {
+            if chat.sidebarOpen {
+                sidebar.frame(width: 220).transition(.move(edge: .leading).combined(with: .opacity))
+                Divider()
+            }
+            VStack(spacing: 0) {
+                header
+                if chat.messages.isEmpty && !chat.busy { emptyState } else { transcript }
+                inputBar
+            }
         }
-        .frame(minWidth: 380, minHeight: 500)
-        .background(
-            ZStack {
-                LinearGradient(colors: [Color(red: 0.09, green: 0.08, blue: 0.20), Color(red: 0.04, green: 0.04, blue: 0.10)],
-                               startPoint: .top, endPoint: .bottom)
-                RadialGradient(colors: [Color(red: 0.45, green: 0.35, blue: 1).opacity(0.18), .clear],
-                               center: .top, startRadius: 0, endRadius: 380)
-            }.ignoresSafeArea())
-        .preferredColorScheme(.dark)
+        .frame(minWidth: 620, minHeight: 420)
+        .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
         .onAppear { focused = true }
     }
 
-    var header: some View {
-        HStack(spacing: 10) {
-            if chat.busy || chat.state == .listening || chat.state == .speaking || chat.state == .training {
-                ArcSpinner(model: chat.orb).frame(width: 52, height: 52).transition(.opacity)
+    var sidebar: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Chats").font(.system(size: 13, weight: .semibold)).foregroundColor(.secondary)
+                Spacer()
+                Button { withAnimation { chat.newConversation() } } label: {
+                    Image(systemName: "square.and.pencil").font(.system(size: 13)).foregroundColor(.secondary)
+                }.buttonStyle(.plain).help("New conversation")
             }
-            VStack(alignment: .leading, spacing: 1) {
-                Wordmark(height: 30).padding(.leading, -6).padding(.vertical, -4)
-                Text(chat.status).font(.system(size: 12)).foregroundColor(.white.opacity(0.55))
+            .padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 8)
+            ScrollView {
+                LazyVStack(spacing: 2) {
+                    ForEach(chat.conversations.sorted { $0.date > $1.date }) { conv in
+                        Button { withAnimation(.easeInOut(duration: 0.1)) { chat.selectConversation(conv.id) } } label: {
+                            HStack {
+                                Text(conv.displayTitle).font(.system(size: 13)).lineLimit(1)
+                                    .foregroundColor(.primary)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 10).padding(.vertical, 7)
+                            .background(RoundedRectangle(cornerRadius: 7).fill(conv.id == chat.currentID ? Color.primary.opacity(0.08) : Color.clear))
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button("Delete", role: .destructive) { withAnimation { chat.deleteConversation(conv.id) } }
+                        }
+                    }
+                }
+                .padding(.horizontal, 8).padding(.bottom, 8)
+            }
+        }
+        .background(Color.primary.opacity(0.03))
+    }
+
+    var header: some View {
+        HStack(spacing: 14) {
+            Button { withAnimation(.easeInOut(duration: 0.15)) { chat.sidebarOpen.toggle() } } label: {
+                Image(systemName: "sidebar.left").font(.system(size: 15)).foregroundColor(.secondary)
+            }.buttonStyle(.plain).help("Toggle sidebar")
+            Button { withAnimation { chat.newConversation() } } label: {
+                Image(systemName: "square.and.pencil").font(.system(size: 15)).foregroundColor(.secondary)
+            }.buttonStyle(.plain).help("New conversation")
+            if chat.busy || chat.state == .listening || chat.state == .speaking || chat.state == .training {
+                HStack(spacing: 6) {
+                    ArcSpinner(model: chat.orb).frame(width: 18, height: 18)
+                    Text(chat.status).font(.system(size: 12)).foregroundColor(.secondary)
+                }.transition(.opacity)
             }
             Spacer()
-            Button { withAnimation(.easeInOut(duration: 0.15)) { chat.smart.toggle() } } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: chat.smart ? "sparkles" : "bolt").font(.system(size: 11, weight: .semibold))
-                    Text(chat.smart ? "Smart" : "Classic").font(.system(size: 11.5, weight: .semibold))
-                }
-                .padding(.horizontal, 10).padding(.vertical, 5)
-                .foregroundColor(chat.smart ? .white : .white.opacity(0.6))
-                .background(Capsule().fill(chat.smart ? AnyShapeStyle(userGradient) : AnyShapeStyle(Color.white.opacity(0.08))))
-                .overlay(Capsule().stroke(Color.white.opacity(chat.smart ? 0 : 0.14)))
-            }
-            .buttonStyle(.plain)
-            .help(chat.smart ? "Smart: the AI decides what to do with every request (a built-in skill, the web, or an answer). Click for Classic keyword commands (instant, no model needed)."
-                             : "Classic: keyword commands, instant and works without a model. Click for Smart (the AI decides).")
-            Menu {
-                Toggle("Smart Mode (the AI decides)", isOn: $chat.smart)
-                Toggle("Verbose Mode", isOn: $chat.verbose)
-                Divider()
-                Button("Clear Conversation", role: .destructive) { withAnimation { chat.clear() } }
-            } label: { Image(systemName: "ellipsis.circle").font(.system(size: 17)).foregroundColor(.white.opacity(0.6)) }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 28)
+            Button { withAnimation(.easeInOut(duration: 0.15)) { chat.tab = 1 } } label: {
+                Image(systemName: "gearshape").font(.system(size: 15)).foregroundColor(.secondary)
+            }.buttonStyle(.plain).help("Settings")
         }
-        .padding(.horizontal, 18).padding(.vertical, 8)
+        .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 2)
     }
 
     var emptyState: some View {
         VStack(spacing: 18) {
             Spacer()
-            Wordmark(height: 110)
+            FoxMarkView(size: 90)
             Text("How can I help?")
                 .font(.system(size: 20, weight: .medium, design: .rounded))
-                .foregroundColor(.white.opacity(0.8))
+                .foregroundColor(.secondary)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 8)], spacing: 8) {
                 ForEach(suggestions, id: \.self) { s in
                     Button { chat.send(s) } label: {
                         Text(s).font(.system(size: 13)).lineLimit(1)
                             .padding(.horizontal, 12).padding(.vertical, 8).frame(maxWidth: .infinity)
-                            .background(Capsule().fill(Color.white.opacity(0.07)))
-                            .overlay(Capsule().stroke(Color.white.opacity(0.12)))
+                            .background(Capsule().fill(Color.primary.opacity(0.05)))
+                            .overlay(Capsule().stroke(Color.primary.opacity(0.1)))
+                            .foregroundColor(.primary)
                     }.buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 28)
+            .padding(.horizontal, 28).frame(maxWidth: 520)
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -399,14 +530,14 @@ struct ChatView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 8) {
-                    ForEach(chat.messages) { Bubble(m: $0, showThoughts: chat.verbose).id($0.id) }
+                    ForEach(chat.messages) { Bubble(m: $0, showThoughts: chat.verbose, accent: chat.accent.color).id($0.id) }
                     if !chat.liveTools.isEmpty { ToolCallsView(tools: chat.liveTools).id("tools") }
-                    if !chat.streaming.isEmpty { Bubble(m: ChatMessage(role: "assistant", text: chat.streaming)).id("stream") }
+                    if !chat.streaming.isEmpty { Bubble(m: ChatMessage(role: "assistant", text: chat.streaming), accent: chat.accent.color).id("stream") }
                     if chat.busy && chat.streaming.isEmpty {
                         HStack {
                             ArcSpinner(model: chat.orb).frame(width: 40, height: 40)
                                 .padding(.horizontal, 10)
-                                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.09)))
+                                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.primary.opacity(0.055)))
                             Spacer()
                         }.id("busy")
                         if chat.verbose && !chat.liveTrace.isEmpty {
@@ -416,6 +547,8 @@ struct ChatView: View {
                     Color.clear.frame(height: 1).id("bottom")
                 }
                 .padding(.horizontal, 16).padding(.top, 6)
+                .frame(maxWidth: 720)
+                .frame(maxWidth: .infinity)
             }
             .onChange(of: chat.messages.count) { _ in withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo("bottom") } }
             .onChange(of: chat.busy) { _ in withAnimation { proxy.scrollTo("bottom") } }
@@ -428,7 +561,7 @@ struct ChatView: View {
 
     var inputBar: some View {
         HStack(spacing: 8) {
-            TextField("Ask OpenVA…", text: $input)
+            TextField("Send a message", text: $input)
                 .textFieldStyle(.plain)
                 .font(.system(size: 15))
                 .focused($focused)
@@ -443,23 +576,44 @@ struct ChatView: View {
                 }
             Button { chat.onListen?() } label: {
                 if chat.state == .listening { ArcSpinner(model: chat.orb).frame(width: 30, height: 30) }
-                else { Image(systemName: "mic.fill").font(.system(size: 15)).foregroundColor(.white.opacity(0.75)).frame(width: 30, height: 30) }
+                else {
+                    Image(systemName: "mic.fill").font(.system(size: 13)).foregroundColor(.secondary)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(Color.primary.opacity(0.06)))
+                }
             }.buttonStyle(.plain).help("Listen now")
+            Menu {
+                Toggle("Smart Mode (the AI decides)", isOn: $chat.smart)
+                Toggle("Verbose Mode", isOn: $chat.verbose)
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: chat.smart ? "sparkles" : "bolt").font(.system(size: 10, weight: .semibold))
+                    Text(chat.smart ? "Smart" : "Classic").font(.system(size: 12, weight: .medium))
+                }
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .foregroundColor(.primary.opacity(0.75))
+                .background(Capsule().fill(Color.primary.opacity(0.06)))
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .help(chat.smart ? "Smart: the AI decides what to do with every request. Click for Classic keyword commands (instant, no model needed)."
+                             : "Classic: keyword commands, instant and works without a model. Click for Smart (the AI decides).")
             if chat.busy || chat.state == .speaking {
                 Button { chat.onStop?() } label: {
-                    Image(systemName: "stop.circle.fill").font(.system(size: 26)).foregroundStyle(AnyShapeStyle(userGradient))
+                    Image(systemName: "stop.circle.fill").font(.system(size: 26)).foregroundStyle(chat.accent.color)
                 }.buttonStyle(.plain).help("Stop")
             } else {
             Button(action: submit) {
                 Image(systemName: "arrow.up.circle.fill").font(.system(size: 26))
-                    .foregroundStyle(input.trimmingCharacters(in: .whitespaces).isEmpty ? AnyShapeStyle(Color.white.opacity(0.25)) : AnyShapeStyle(userGradient))
+                    .foregroundStyle(input.trimmingCharacters(in: .whitespaces).isEmpty ? AnyShapeStyle(Color.primary.opacity(0.22)) : AnyShapeStyle(chat.accent.color))
             }.buttonStyle(.plain).disabled(input.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
         .padding(.leading, 16).padding(.trailing, 8).padding(.vertical, 7)
-        .background(Capsule().fill(Color.white.opacity(0.08)))
-        .overlay(Capsule().stroke(Color.white.opacity(0.14)))
-        .padding(14)
+        .background(Capsule().fill(Color.primary.opacity(0.05)))
+        .overlay(Capsule().stroke(Color.primary.opacity(0.09)))
+        .padding(.horizontal, 14).padding(.bottom, 14).padding(.top, 8)
+        .frame(maxWidth: 720)
+        .frame(maxWidth: .infinity)
     }
 
     func submit() {
@@ -498,31 +652,27 @@ struct ModelPullState {
     var error = ""
 }
 
-/// Chat | Settings, switched with a segmented control.
+/// Chat, or Settings (reached via the sidebar icon in the chat header, with a way back here).
 struct RootView: View {
     @ObservedObject var chat: ChatModel
     var body: some View {
         VStack(spacing: 0) {
-            Picker("", selection: $chat.tab) {
-                Text("Chat").tag(0)
-                Text("Settings").tag(1)
+            if chat.tab == 1 {
+                HStack(spacing: 5) {
+                    Button { withAnimation(.easeInOut(duration: 0.15)) { chat.tab = 0 } } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "chevron.left").font(.system(size: 12, weight: .semibold))
+                            Text("Chat").font(.system(size: 13))
+                        }
+                    }.buttonStyle(.plain).foregroundColor(.secondary)
+                    Spacer()
+                }
+                .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 2)
             }
-            .pickerStyle(.segmented).labelsHidden()
-            .frame(width: 190).padding(.top, 2).padding(.bottom, 2)
             if chat.tab == 0 { ChatView(chat: chat) } else { SettingsView(chat: chat) }
         }
-        .background(Color(red: 0.09, green: 0.08, blue: 0.20).ignoresSafeArea())
-        .preferredColorScheme(.dark)
-    }
-}
-
-/// The logo with cycling colour gradients (one lap every 8 seconds).
-func logoImage(size: CGFloat, phase: CGFloat) -> NSImage {
-    NSImage(size: NSSize(width: size, height: size), flipped: false) { r in
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
-        ctx.scaleBy(x: r.width / size, y: r.height / size)
-        drawLogo(ctx, size: size, phase: phase)
-        return true
+        .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
+        .preferredColorScheme(chat.appearance.colorScheme)
     }
 }
 
@@ -548,34 +698,34 @@ struct ApprovalView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Image(systemName: approval.risky ? "exclamationmark.triangle.fill" : (described ? "paperplane.fill" : "terminal.fill"))
-                    .foregroundColor(approval.risky ? .orange : .white.opacity(0.8))
+                    .foregroundColor(approval.risky ? .orange : .secondary)
                 Text(described ? approval.title : "OpenVA wants to run a command").font(.system(size: 14, weight: .semibold))
             }
             if described && !approval.detail.isEmpty {
                 ScrollView {
-                    Text(approval.detail).font(.system(size: 14)).foregroundColor(.white)
+                    Text(approval.detail).font(.system(size: 14)).foregroundColor(.primary)
                         .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(height: min(110, CGFloat(max(1, approval.detail.count / 44 + 1)) * 19 + 4))
                 .padding(10)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.08)))
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.06)))
             }
             if !described || !approval.command.isEmpty {
                 ScrollView {
                     Text(approval.command)
-                        .font(.system(size: described ? 10.5 : 13, design: .monospaced)).foregroundColor(.white.opacity(described ? 0.4 : 1))
+                        .font(.system(size: described ? 10.5 : 13, design: .monospaced)).foregroundColor(described ? .secondary : .primary)
                         .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(height: described ? 30 : min(96, CGFloat(max(1, approval.command.count / 42 + 1)) * 19 + 4))
                 .padding(described ? 0 : 10)
-                .background(described ? AnyView(Color.clear) : AnyView(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.4))))
+                .background(described ? AnyView(Color.clear) : AnyView(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.08))))
             }
             if approval.risky {
                 Text("This looks risky (it can change or delete things). Check it carefully.")
                     .font(.system(size: 12)).foregroundColor(.orange)
             }
             HStack {
-                Text(described ? "Nothing happens until you click" : "Runs in your home folder, 30 s limit").font(.system(size: 11)).foregroundColor(.white.opacity(0.4))
+                Text(described ? "Nothing happens until you click" : "Runs in your home folder, 30 s limit").font(.system(size: 11)).foregroundColor(.secondary)
                 Spacer()
                 Button("Deny") { decide(false) }.buttonStyle(.bordered)
                 Button(approval.button.isEmpty ? "Allow Once" : approval.button) { decide(true) }
@@ -584,9 +734,8 @@ struct ApprovalView: View {
         }
         .padding(16)
         .frame(width: 400)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color(red: 0.08, green: 0.07, blue: 0.18).opacity(0.97))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.white.opacity(0.14))))
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color(nsColor: .windowBackgroundColor))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.primary.opacity(0.12))))
         .padding(24)
-        .preferredColorScheme(.dark)
     }
 }

@@ -355,6 +355,7 @@ final class Backend {
     var proc: Process?
     var stdin: FileHandle?
     var onEvent: ((VAState, [String: Any]) -> Void)?
+    var onRawEvent: ((String) -> Void)?    // the same events as `onEvent`, as the original JSON line — relayed to paired phones
     var onGaveUp: (() -> Void)?
     var stopping = false
     var quickFailures = 0
@@ -365,14 +366,13 @@ final class Backend {
         stopping = false
         self.training = training
         let res = Bundle.main.resourcePath ?? FileManager.default.currentDirectoryPath
-        let venvPy = res + "/venv/bin/python"
+        let backend = res + "/backend/openva-backend"
         let p = Process()
-        p.executableURL = URL(fileURLWithPath: FileManager.default.isExecutableFile(atPath: venvPy) ? venvPy : "/usr/bin/python3")
-        p.arguments = ["-m", "openva", "--events"] + (training ? ["--train"] : [])
+        p.executableURL = URL(fileURLWithPath: backend)
+        p.arguments = ["--events"] + (training ? ["--train"] : [])
         p.currentDirectoryURL = URL(fileURLWithPath: res)
         var env = ProcessInfo.processInfo.environment
         env["PYTHONUNBUFFERED"] = "1"
-        env["PYTHONPATH"] = res
         env["PATH"] = (env["PATH"] ?? "") + ":/usr/local/bin:/opt/homebrew/bin"
         if let key = Backend.readKey() { env["ANTHROPIC_API_KEY"] = key }
         p.environment = env
@@ -395,9 +395,11 @@ final class Backend {
                 buffer.removeSubrange(buffer.startIndex...nl)
                 if let o = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                    let s = o["state"] as? String, let st = VAState(rawValue: s) {
+                    let raw = String(data: line, encoding: .utf8)
                     DispatchQueue.main.async {
                         if st == .idle { self?.quickFailures = 0 }
                         self?.onEvent?(st, o)
+                        if let raw = raw { self?.onRawEvent?(raw) }
                     }
                 }
             }
@@ -560,19 +562,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     var typeItem: NSMenuItem!
     var chatWindowMade = false
     lazy var chatWindow: NSWindow = {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 680),
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 620),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         w.title = "OpenVA"
         w.titlebarAppearsTransparent = true
         w.titleVisibility = .hidden
-        w.backgroundColor = NSColor(calibratedRed: 0.09, green: 0.08, blue: 0.20, alpha: 1)
-        w.appearance = NSAppearance(named: .darkAqua)
+        w.appearance = Appearance.current.nsAppearance
         w.contentViewController = NSHostingController(rootView: RootView(chat: chat))
         w.isReleasedWhenClosed = false
         w.setFrameAutosaveName("OpenVAChat")
         w.delegate = self
         w.center()
         chatWindowMade = true
+        chat.onAppearanceChanged = { [weak w] a in w?.appearance = a.nsAppearance }
         return w
     }()
     var fullMenu: NSMenu!
@@ -622,6 +624,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
 
         backend.onEvent = { [weak self] st, o in self?.handle(st, o) }
+        backend.onRawEvent = { [weak self] raw in self?.chat.mobileServer.broadcast(raw) }
+        chat.mobileServer.onCommand = { [weak self] cmd in self?.backend.send(cmd) }
+        chat.mobileServer.start()
         backend.onGaveUp = { [weak self] in
             self?.statusLine.title = "Backend failed — see Open Log"
             self?.setState(.idle)
@@ -1095,6 +1100,14 @@ if let i = CommandLine.arguments.firstIndex(of: "--snapshot-prompt"), i + 1 < Co
     let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds)!
     v.cacheDisplay(in: v.bounds, to: rep)
     try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
+    exit(0)
+}
+
+if CommandLine.arguments.contains("--print-pairing-link") {
+    let s = MobileServer()
+    s.start()
+    RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+    print("LINK:", s.pairingLink ?? "nil")
     exit(0)
 }
 

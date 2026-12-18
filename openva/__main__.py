@@ -271,6 +271,14 @@ def train_mode(args):
     emit("trained", ok=True, text=f"All set! {extra}")
 
 
+def download_speech_model():
+    """Fetches Whisper "base" (multilingual, ~145 MB) from Hugging Face into its usual cache. Used by
+    Settings -> Languages -> Download so the app doesn't need a generic Python interpreter to do it."""
+    from faster_whisper import WhisperModel
+    WhisperModel("base", compute_type="int8")
+    print("ok")
+
+
 def main():
     p = argparse.ArgumentParser(prog="openva", description="OpenVA voice assistant")
     p.add_argument("--text", action="store_true", help="type instead of speaking")
@@ -280,8 +288,16 @@ def main():
     p.add_argument("--wake", default="", help='wake word(s), comma-separated, e.g. "jarvis,hey computer"')
     p.add_argument("--model", default=None, help="Whisper model size (default: config or base.en)")
     p.add_argument("--voice", help="macOS voice name (see `say -v ?`)")
+    p.add_argument("--download-speech-model", action="store_true", help="fetch the multilingual Whisper model, then exit")
     args = p.parse_args()
-    train_mode(args) if args.train else text_mode() if args.text else voice_mode(args)
+    if args.download_speech_model:
+        download_speech_model()
+    elif args.train:
+        train_mode(args)
+    elif args.text:
+        text_mode()
+    else:
+        voice_mode(args)
 
 
 main()

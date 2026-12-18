@@ -1,20 +1,21 @@
 #!/bin/bash
 # Builds OpenVA.app. Usage: ./build_app.sh [--no-venv] [--no-ollama]
-#   --no-venv    skip creating the Python virtualenv (reuse an existing one)
+#   --no-venv    skip (re)installing the backend's Python build environment (reuse the cached one as-is)
 #   --no-ollama  skip bundling Ollama (OpenVA will look for an Ollama you've installed yourself instead)
 set -euo pipefail
 cd "$(dirname "$0")"
 APP=OpenVA.app
 OLLAMA_VERSION=v0.40.22   # bump this to pick up a newer bundled Ollama; MIT-licensed, see its LICENSE once bundled
+BUILD_VENV="$HOME/.cache/openva/build-venv"   # build-time only: runs PyInstaller, never shipped
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
-[ -f assets/AppIcon.icns ] || { swiftc -O -parse-as-library tools/make_icon.swift app/Logo.swift -o /tmp/openva_icon && /tmp/openva_icon assets; }
+[ -f assets/AppIcon.icns ] || { swiftc -O -parse-as-library tools/make_icon.swift app/Logo.swift app/FoxMark.swift -o /tmp/openva_icon && /tmp/openva_icon assets; }
 swiftc -O -swift-version 5 -target arm64-apple-macosx14.0 app/*.swift -o "$APP/Contents/MacOS/OpenVA"
 cp app/Info.plist "$APP/Contents/"
 cp assets/AppIcon.icns assets/wordmark-text.png assets/fonts/JetBrainsMono-ExtraBold.ttf "$APP/Contents/Resources/"
-cp -R openva "$APP/Contents/Resources/"
-find "$APP" -name __pycache__ -prune -exec rm -rf {} +
+mkdir -p "$APP/Contents/Resources/openva"
+cp openva/system_prompt.txt openva/knowledge.md "$APP/Contents/Resources/openva/"   # read directly by the Swift UI (Settings)
 
 if [[ "$*" != *"--no-ollama"* ]]; then
   CACHE="$HOME/.cache/openva/ollama-darwin-$OLLAMA_VERSION.tgz"
@@ -32,12 +33,21 @@ if [[ "$*" != *"--no-ollama"* ]]; then
   else echo "Warning: couldn't find the ollama binary inside the download; OpenVA will fall back to a system install."; fi
 fi
 
+# The backend: frozen with PyInstaller into Contents/Resources/backend, a self-contained executable with its own
+# copy of Python and every package (numpy, faster-whisper, …) — not a venv, whose `python` is just a symlink back
+# to whatever Python built it (Xcode's bundled one, on a machine with Xcode installed) and breaks on any other Mac.
 if [ "${1:-}" != "--no-venv" ]; then
-  echo "Creating Python environment (downloads ~200 MB)…"
-  python3 -m venv "$APP/Contents/Resources/venv"
-  "$APP/Contents/Resources/venv/bin/pip" install -q --upgrade pip
-  "$APP/Contents/Resources/venv/bin/pip" install -q -r requirements.txt
+  echo "Preparing the backend build environment (downloads ~200 MB the first time)…"
+  python3 -m venv "$BUILD_VENV"
+  "$BUILD_VENV/bin/pip" install -q --upgrade pip
+  "$BUILD_VENV/bin/pip" install -q -r requirements.txt pyinstaller
 fi
+rm -rf build/openva-backend dist/openva-backend
+"$BUILD_VENV/bin/pyinstaller" --noconfirm --distpath dist --workpath build mac/pyinstaller.spec
+rm -rf "$APP/Contents/Resources/backend"
+cp -R dist/openva-backend "$APP/Contents/Resources/backend"
+find "$APP" -name __pycache__ -prune -exec rm -rf {} +
+
 codesign --force --deep --sign - "$APP"
 # make the right-click Services ("Ask OpenVA") show up
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP" >/dev/null 2>&1 || true
