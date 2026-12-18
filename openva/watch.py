@@ -76,9 +76,10 @@ def weather_to_watch(m, ctx):
     return "Sending the weather to your watch." if _instinct("weather") else NOT_FOUND
 
 
-@skill(r"\bmorning\s+(?:brief(?:ing)?|summary)\b", first=True)
-def brief(m, ctx):
-    return "Here's your morning brief." if _instinct("morning-brief") else NOT_FOUND
+@skill(r"\b(?:send|push|put)\s+(?:the\s+|my\s+)?morning\s+(?:brief(?:ing)?|summary)\s+(?:to|on)\s+(?:my\s+)?(?:watch|instinct)\b"
+       r"|\bmorning\s+(?:brief(?:ing)?|summary)\s+(?:to|on)\s+(?:my\s+)?(?:watch|instinct)\b", first=True)
+def send_brief_to_watch(m, ctx):
+    return "Sent your morning brief to your watch." if _instinct("morning-brief") else NOT_FOUND
 
 
 @skill(rf"^(?:please\s+)?(?:send|show|text|notify|push)\s+(?:a\s+)?(?:(?:message|notification)\s+)?(?:to\s+)?{W}\s*(?:saying|that says|:|,)?\s*(?P<t>.+)$"

@@ -39,7 +39,7 @@ CATALOG = {
     "watch_connected": ("is the watch connected", "is my watch connected"), "ring": ("make the watch ring (find it)", "ring my watch"), "stop_ring": ("stop the watch ringing", "stop ringing my watch"),
     "sync_status": ("when the watch last synced / how the sync is going (question only)", "when was the last sync"), "sync_time": ("set the watch clock", "sync my watch time"), "sync_health": ("download health data from the watch", "sync my watch"),
     "weather_to_watch": ("push weather to the watch", "send the weather to my watch"), "message": ("show a message on the watch", "tell my watch dinner is ready"),
-    "brief": ("watch morning brief", "morning brief"),
+    "send_brief_to_watch": ("push the morning brief/summary to the Garmin watch specifically (distinct from briefing, which speaks it)", "send my morning brief to my watch"),
     # Mac
     "open_app": ("launch a Mac application by name (Safari, Calculator, Notes, Spotify…)", "open Calculator"), "dark_mode": ("dark or light mode", "turn on dark mode"), "wifi": ("Wi-Fi on/off", "turn off wifi"),
     "bluetooth": ("Bluetooth on/off", "turn bluetooth on"), "mute": ("mute/unmute", "mute"), "brightness": ("screen brightness up/down", "brightness up"),

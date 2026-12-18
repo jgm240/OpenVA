@@ -33,6 +33,7 @@ _ROUTE_SYSTEM = ("You route requests for a voice assistant on a Mac. The user ma
                  "  \"tell Mama I'm late\" -> send_message   \"translate hello to French\" -> translate\n"
                  "  \"how was my HR throughout the day\" -> heart_rate_day   \"my pulse now\" -> heart_rate   \"plot sin(x)\" -> graph\n"
                  "  \"who won the cup in 2026\" -> web   \"find my invoice pdf\" -> files   \"good morning\" -> briefing\n"
+                 "  \"df -h my pc\" or \"check disk space\" -> files (a shell/system check, not a briefing)\n"
                  "Answer with JSON: {{\"route\": \"<name>\"}}.")
 
 
