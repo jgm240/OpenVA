@@ -10,7 +10,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 [ -f assets/AppIcon.icns ] || { swiftc -O -parse-as-library tools/make_icon.swift app/Logo.swift -o /tmp/openva_icon && /tmp/openva_icon assets; }
-swiftc -O -swift-version 5 app/*.swift -o "$APP/Contents/MacOS/OpenVA"
+swiftc -O -swift-version 5 -target arm64-apple-macosx14.0 app/*.swift -o "$APP/Contents/MacOS/OpenVA"
 cp app/Info.plist "$APP/Contents/"
 cp assets/AppIcon.icns assets/wordmark-text.png assets/fonts/JetBrainsMono-ExtraBold.ttf "$APP/Contents/Resources/"
 cp -R openva "$APP/Contents/Resources/"
