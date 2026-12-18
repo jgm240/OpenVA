@@ -10,7 +10,7 @@ block_cipher = None
 root = Path(SPECPATH).parent
 
 a = Analysis(
-    ["windows/app.py"],
+    [str(root / "windows" / "app.py")],
     pathex=[str(root)],
     datas=[(str(root / "openva" / "knowledge.md"), "openva"), (str(root / "openva" / "system_prompt.txt"), "openva")],
     hiddenimports=["openva.agenda", "openva.agent", "openva.graph", "openva.media", "openva.memory", "openva.notes",
