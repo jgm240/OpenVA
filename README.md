@@ -6,6 +6,9 @@ An open-source, local-first voice assistant for macOS: wake word, typed chat, an
 > Ollama or Anthropic. Product and service names mentioned (Apple Music, Garmin Instinct, Spotify, Ollama, Claude…) are used
 > only to describe interoperability and belong to their respective owners.
 
+**[Download OpenVA.app (v0.1.0, macOS, Ollama bundled)](https://github.com/jgm240/OpenVA/releases/tag/v0.1.0)** — or build it
+yourself with `./build_app.sh` (see below). It isn't notarized by Apple, so right-click → Open the first time.
+
 - **Wake word:** "Hey OpenVA"
 - **Speech-to-text:** local Whisper (faster-whisper), nothing leaves your Mac
 - **Text-to-speech:** macOS `say`
