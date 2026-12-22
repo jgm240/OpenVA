@@ -1,0 +1,33 @@
+name: Windows build
+
+# Builds a real Windows OpenVA.exe with PyInstaller. PyInstaller doesn't cross-compile, so this has to run on an
+# actual Windows machine — a GitHub-hosted windows-latest runner, since none is available locally.
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt -r windows/requirements.txt pyinstaller
+
+      - name: Build OpenVA.exe
+        run: |
+          pyinstaller windows/pyinstaller.spec
+
+      - name: Zip the build
+        run: |
+          Compress-Archive -Path dist/OpenVA -DestinationPath OpenVA-windows.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenVA-windows
+          path: OpenVA-windows.zip
